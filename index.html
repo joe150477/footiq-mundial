@@ -3694,14 +3694,16 @@ function _safeCands(t,m,p,gm,tr){
 // Umbral medido en 159 partidos sin ver el futuro: «no pierde» con ≥80% de confianza acertó 87%; con 70–80%, 76%.
 const SEGURA_MIN=0.80;
 // 🛡️ AVAL DE LA LIGA: la Segura (≥80%) solo se activa si en ESTA liga el 80% se ha cumplido (medido sin ver el futuro).
-function _ligaAval(t){
-  const wf=getWF(t); if(wf._aval) return wf._aval;
+function _ligaAval(t,winOnly=false){
+  const wf=getWF(t), key=winOnly?'_winAval':'_aval';
+  if(wf[key]) return wf[key];
   let n=0,hit=0,sd=0;
-  (wf.log||[]).forEach(r=>{ if(!r.consP||!r.picks) return; const p=r.consP, side=p.pH>=p.pA?'H':'A', nl=1-(side==='H'?p.pA:p.pH);
-    if(nl<SEGURA_MIN||!['elo','glicko','anomalia'].every(k=>r.picks[k]===side)) return;
-    const a=r.sh>r.sa?'H':r.sh<r.sa?'A':'D', ok=side==='H'?a!=='A':a!=='H'; n++; if(ok)hit++; sd+=nl; });
+  (wf.log||[]).forEach(r=>{ if(!r.consP||!r.picks) return; const p=r.consP, side=p.pH>=p.pA?'H':'A';
+    const prob=winOnly?Math.max(p.pH,p.pA):1-(side==='H'?p.pA:p.pH);
+    if(prob<SEGURA_MIN||!['elo','glicko','anomalia'].every(k=>r.picks[k]===side)) return;
+    const a=r.sh>r.sa?'H':r.sh<r.sa?'A':'D', ok=winOnly?a===side:side==='H'?a!=='A':a!=='H'; n++; if(ok)hit++; sd+=prob; });
   const sm=(hit+SEGURA_MIN*6)/(n+6);   // con pocos datos pesa el 80% prometido; con muchos, lo real
-  return (wf._aval={n,hit,dijo:n?sd/n:SEGURA_MIN,s:sm,ok:sm>=SEGURA_MIN,pocos:n<10});
+  return (wf[key]={n,hit,dijo:n?sd/n:SEGURA_MIN,s:sm,ok:sm>=SEGURA_MIN,pocos:n<10});
 }
 let _sodC={};
 function safestOfDay(t){ const k=t+'|'+DATA_REV+'|'+new Date().toDateString(), c=_sodC[t]; if(c&&c.k===k&&Date.now()-c.t<60000) return c.v; const v=_safestOfDay0(t); _sodC[t]={k,v,t:Date.now()}; return v; }
@@ -3912,8 +3914,8 @@ function todaySafeLeague(t,now){
   const fixtures=upcomingSafeFixtures(t,now);
   if(!fixtures.length) return {status:safeTodayStatus[t]||'Sin próximos partidos cargados'};
   if(getWF(t).playedCount<8) return {status:'Modelo en calibración'};
-  const aval=_ligaAval(t);
-  if(!aval.ok) return {status:'Sin aval de la liga'};
+  const aval=_ligaAval(t,true);
+  if(!aval.ok) return {status:'Sin aval histórico para victoria directa'};
   const goals=_goalsModel(t), learn=trampaAprendizaje(t);
   learn.ref=_trampaRef(t);
   const picks=[];
@@ -3922,14 +3924,13 @@ function todaySafeLeague(t,now){
     let trap=null;
     try{ trap=trampaConfianza(t,m,p,learn); if(trap) trampaRegistrar(t,m,trap); }catch(e){}
     for(const pick of _safeCands(t,m,p,goals,trap)){
-      if(pick.conf<SEGURA_MIN) continue;
-      const price=pick.market==='directo'?todaySafeQuote(m,pick.favSide,now):null;
+      if(pick.market!=='directo'||pick.prob<SEGURA_MIN) continue;
+      const price=todaySafeQuote(m,pick.favSide,now);
       picks.push({...pick,price,expected:price===null?null:pick.prob*price-1});
     }
   }
   const sorted=picks.sort((a,b)=>_asDate(a.m.date)-_asDate(b.m.date)||b.conf-a.conf);
-  const direct=sorted.filter(x=>x.market==='directo');
-  return {status:'Ningún partido cumple los filtros',aval,pick:sorted[0],direct};
+  return {status:'Ningún ganador cumple los filtros de victoria (mínimo 80%)',aval,pick:sorted[0],direct:sorted};
 }
 
 function bestTodayGain(rows){
@@ -4010,7 +4011,7 @@ function renderSafe(){
       continue;
     }
     const m=pick.m, team=pick.favSide==='H'?m.h:m.a;
-    const label=pick.market==='directo'?'Gana '+team:pick.market==='no_pierde'?team+' gana o empata':pick.label;
+    const label='Gana '+team;
     try{ seguraRegistrar(row.t,{...pick,label,cuota:pick.price},'segura','vivo'); }catch(e){}
     if(highlighted) html+='<div style="color:var(--gold);font-weight:800;margin-top:6px">Próxima Segura</div>';
     if(urgent?.row===row) html+='<div style="color:var(--gold);margin-top:6px">URGENTE · Mayor ganancia esperada del día</div>';
@@ -4024,7 +4025,7 @@ function renderSafe(){
   const traps=(leagueDetail.trampas||[]).filter(z=>todayIds.has(z.m.id));
   if(traps.length) html+='<details class="more"><summary>Favoritos engañosos de hoy</summary>'+traps.map(z=>renderTrampaCard(z.tr,z.m)).join('')+'</details>';
   const history=renderSeguraHistorial(ACTIVE);
-  if(history) html+='<details class="more"><summary>Historial · '+auditEscape(TORNEOS[ACTIVE].nombre)+'</summary>'+history+'</details>';
+  if(history) html+='<details class="more"><summary>Historial de pronósticos · '+auditEscape(TORNEOS[ACTIVE].nombre)+'</summary>'+history+'</details>';
   page.innerHTML=html+'<div class="zline">Ninguna apuesta es 100% segura · juega solo lo que puedas perder</div>';
 }
 // ==================== 🚨 OPORTUNIDAD DE ORO ====================
