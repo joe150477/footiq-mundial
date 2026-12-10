@@ -464,6 +464,7 @@ details.more>summary{padding:10px 0!important;}
   <div class="tab" onclick="showTab(this,'hoy')"><span class="ti">📅</span>Partidos</div>
   <div class="tab" onclick="showTab(this,'comp')"><span class="ti">📊</span>Motores</div>
   <div class="tab" onclick="showTab(this,'safe')"><span class="ti">🔒</span>Segura</div>
+  <div class="tab" onclick="showTab(this,'audit')"><span class="ti">📋</span>Validación</div>
 </div>
 
 <div class="pages">
@@ -471,6 +472,7 @@ details.more>summary{padding:10px 0!important;}
   <div class="page" id="page-hoy"></div>
   <div class="page" id="page-comp"></div>
   <div class="page" id="page-safe"></div>
+  <div class="page" id="page-audit"></div>
 </div>
 
 <script>
@@ -589,6 +591,37 @@ const TORNEOS = {
     nota:'Sedes: España, Portugal y Marruecos + 3 partidos del centenario en Argentina, Uruguay y Paraguay.'
   }
 };
+const SAFE_TODAY_LEAGUES=[
+  ['betplay','Colombia · Liga BetPlay',239],
+  ['friendlies','Amistosos internacionales',10],
+  ['ucl','UEFA Champions League',2],
+  ['nations','UEFA Nations League',5],
+  ['uel','UEFA Europa League',3],
+  ['laliga','España · LaLiga',140],
+  ['premier','Inglaterra · Premier League',39],
+  ['championship','Inglaterra · Championship',40],
+  ['seriea','Italia · Serie A',135],
+  ['coppa','Italia · Coppa Italia',137],
+  ['ligue1','Francia · Ligue 1',61],
+  ['bundesliga','Alemania · Bundesliga',78],
+  ['primeira','Portugal · Primeira Liga',94],
+  ['liga2por','Portugal · Liga 2',95],
+  ['eredivisie','Países Bajos · Eredivisie',88],
+  ['eerste','Países Bajos · Eerste Divisie',89],
+  ['argentina','Argentina · Liga Profesional',128],
+  ['paulista','Brasil · Paulista',475]
+];
+const SAFE_TODAY_ADDITIONS=[
+  ['friendlies','Amistosos internacionales','fifa.friendly','2026-01-01','2027-12-31','copa'],
+  ['coppa','Coppa Italia','ita.coppa','2026-08-01','2027-06-30','copa'],
+  ['liga2por','Liga 2','por.2','2026-08-01','2027-06-30','liga'],
+  ['eredivisie','Eredivisie','ned.1','2026-08-01','2027-06-30','liga'],
+  ['eerste','Eerste Divisie','ned.2','2026-08-01','2027-06-30','liga'],
+  ['paulista','Campeonato Paulista','bra.camp.paulista','2026-01-01','2027-12-31','copa']
+];
+for(const [id,nombre,espn,inicio,fin,tipo] of SAFE_TODAY_ADDITIONS){
+  TORNEOS[id]={nombre,corto:nombre,espn,inicio,fin,tipo,anual:true,estado:'activo',baseDraw:0.27,baseFav:0.47};
+}
 let ACTIVE = localStorage.getItem('fiq2_active') || 'betplay';
 if(!TORNEOS[ACTIVE]) ACTIVE='betplay';
 
@@ -1818,6 +1851,7 @@ async function syncActive(force){
     let extra='';
     if(getApiKey()){ extra=` · 🏦 cuotas ${conCuota}/${jugados}`; if(bf&&bf.remaining>0) extra+=` (faltan ${bf.remaining} días — sincroniza otra vez)`; }
     showToast(`✅ Actualizado · ${jugados} partidos${extra}`);
+    try{ captureForecastAudit(ACTIVE); }catch(e){ console.warn('Validación:',e); }
     refreshAll();
     setTimeout(trampaAvisar,4500);   // 🔔 aviso de trampas tras sincronizar
     setTimeout(()=>hypeAuto(ACTIVE),6000);   // 📣 termómetro de redes (si hay clave Gemini)
@@ -2218,14 +2252,14 @@ function fitForense(t){
 
   // ---- validación temporal 2/3 train, 1/3 test ----
   const cut=Math.floor(N*2/3);
-  const Xtr=Xsel.slice(0,cut), Xte=Xsel.slice(cut);
+  const Xtr=Xraw.slice(0,cut);
   const stTr=_standardize(Xtr); const XtrS=Xtr.map(x=>_applyStd(x,stTr));
-  const Mtr=fitL1(XtrS,P0.slice(0,cut),y.slice(0,cut),{lambda:bestLam,iters:2200});
-  const accOn=(idxs)=>{ let h=0; for(const i of idxs){ const L0={pH:P0[i][0],pD:P0[i][1],pA:P0[i][2]}; const p=applyL1(L0,_applyStd(Xsel[i],stTr),Mtr); if(_fmArg(p)===actL(i))h++; } return idxs.length?h/idxs.length:null; };
+  const Mtr=fitL1(XtrS,P0.slice(0,cut),y.slice(0,cut),{lambda:1,iters:2200});
+  const accOn=(idxs)=>{ let h=0; for(const i of idxs){ const L0={pH:P0[i][0],pD:P0[i][1],pA:P0[i][2]}; const p=applyL1(L0,_applyStd(Xraw[i],stTr),Mtr); if(_fmArg(p)===actL(i))h++; } return idxs.length?h/idxs.length:null; };
   const trIdx=[...Array(cut).keys()], teIdx=[]; for(let i=cut;i<N;i++)teIdx.push(i);
   const accTrain=accOn(trIdx), accTest=accOn(teIdx);
   // Brier/logloss test
-  let brTe=0,llTe=0; for(const i of teIdx){ const L0={pH:P0[i][0],pD:P0[i][1],pA:P0[i][2]}; const p=applyL1(L0,_applyStd(Xsel[i],stTr),Mtr); brTe+=brier(p,actL(i)); const pc=actL(i)==='H'?p.pH:actL(i)==='D'?p.pD:p.pA; llTe+=-Math.log(Math.max(1e-9,pc)); }
+  let brTe=0,llTe=0; for(const i of teIdx){ const L0={pH:P0[i][0],pD:P0[i][1],pA:P0[i][2]}; const p=applyL1(L0,_applyStd(Xraw[i],stTr),Mtr); brTe+=brier(p,actL(i)); const pc=actL(i)==='H'?p.pH:actL(i)==='D'?p.pD:p.pA; llTe+=-Math.log(Math.max(1e-9,pc)); }
   const brierTest=teIdx.length?+(brTe/teIdx.length).toFixed(4):null, loglossTest=teIdx.length?+(llTe/teIdx.length).toFixed(4):null;
 
   // ---- líneas base de la vergüenza (en el MISMO test set) ----
@@ -2278,7 +2312,7 @@ function fitForense(t){
 
   FORENSE_MODEL={
     meta:{ torneo:t, partidos:N, nCoef, densidad, lambda:bestLam,
-      accL0:+(L0c/N).toFixed(3), accL0L1:+((L0c+L1c)/N).toFixed(3), accFinal:100,
+      accL0:+(L0c/N).toFixed(3), accL0L1:+((L0c+L1c)/N).toFixed(3), accFinal:null,
       residualRate, residuo:resid,
       accTrain:accTrain!=null?+accTrain.toFixed(3):null, accTest:accTest!=null?+accTest.toFixed(3):null,
       brierTest, loglossTest, accPermutado,
@@ -2582,11 +2616,11 @@ function applyHistoricOdds(t){
 
 // Trae fixtures+odds de UN día y las aplica a los partidos que coincidan (jugados o no)
 let _apiErrs={n:0,last:''};   // errores de API-Football durante un relleno (antes se descartaban en silencio)
-async function _applyDayOdds(cfg, day, idx){
+async function _applyDayOdds(cfg, day, idx, auditOnly=false){
   let filled=0, fxMap={};
   try{
     const fx=await apiFB('/fixtures?league='+cfg.apiLeague+'&season='+cfg.apiSeason+'&date='+day);
-    for(const r of ((fx&&fx.response)||[])){ const id=r&&r.fixture&&r.fixture.id, tm=r&&r.teams; if(id&&tm&&tm.home&&tm.away){ fxMap[id]={h:tm.home.name,a:tm.away.name}; const mm=idx[_norm(tm.home.name)+'|'+_norm(tm.away.name)]; if(mm){ mm.fxid=id; mm.hid=tm.home.id; mm.aid=tm.away.id; const rf=r.fixture&&r.fixture.referee; if(rf) mm.referee=String(rf).split(',')[0].trim(); } } }
+    for(const r of ((fx&&fx.response)||[])){ const id=r&&r.fixture&&r.fixture.id, tm=r&&r.teams; if(id&&tm&&tm.home&&tm.away){ fxMap[id]={h:tm.home.name,a:tm.away.name,date:r.fixture.date}; const mm=idx[_norm(tm.home.name)+'|'+_norm(tm.away.name)]; if(mm&&!auditOnly){ mm.fxid=id; mm.hid=tm.home.id; mm.aid=tm.away.id; const rf=r.fixture&&r.fixture.referee; if(rf) mm.referee=String(rf).split(',')[0].trim(); } } }
   }catch(e){ _apiErrs.n++; _apiErrs.last=e.message; }
   try{
     const od=await apiFB('/odds?league='+cfg.apiLeague+'&season='+cfg.apiSeason+'&date='+day);
@@ -2596,6 +2630,8 @@ async function _applyDayOdds(cfg, day, idx){
       if(!names||!names.h||!names.a) continue;
       const m=idx[_norm(names.h)+'|'+_norm(names.a)]; if(!m) continue;
       let sH=0,sD=0,sA=0,sM=0,cnt=0,bH=0,bD=0,bA=0;
+      recordAuditOdds(m,row,fxMap[fid]);
+      if(auditOnly) continue;
       let oOv=0,oUn=0,cOU=0, bYy=0,bNn=0,cB=0;   // Over/Under 2.5 y BTTS (2-vías)
       for(const bk of (row.bookmakers||[])){
         const bets=(bk.bets||[]);
@@ -2847,7 +2883,7 @@ async function runBackfill(){
 }
 
 // ==================== NAVEGACIÓN ====================
-const TGRUPOS=[['Mis ligas',['betplay','ucl','libertadores','nations','uel','laliga','premier','championship','seriea','ligue1','bundesliga']],['Otras',['uecl','primeira','brasileirao','argentina','wc2026','eliminatorias','copaamerica','wc2030']]];
+const TGRUPOS=[['Mis ligas',['betplay','ucl','libertadores','nations','uel','laliga','premier','championship','seriea','ligue1','bundesliga']],['Otras',['uecl','primeira','brasileirao','argentina','wc2026','eliminatorias','copaamerica','wc2030',...SAFE_TODAY_ADDITIONS.map(([id])=>id)]]];
 function _recent(){ try{ return JSON.parse(localStorage.getItem('fiq2_recent')||'[]'); }catch(e){ return []; } }
 function toggleTSheet(){ const el=document.getElementById('tsheet'); if(el) el.classList.toggle('open'); }
 // Nombres tal como los usa el usuario (como en BetPlay): país · liga, y de dónde es cada copa
@@ -2877,6 +2913,7 @@ function showTab(el,name){
   else if(name==='hoy') renderHoy();
   else if(name==='comp') renderComparativa();
   else if(name==='safe') renderSafe();
+  else if(name==='audit') renderForecastAudit();
 }
 function refreshAll(){
   try{
@@ -2886,6 +2923,7 @@ function refreshAll(){
     else if(id==='hoy') renderHoy();
     else if(id==='comp') renderComparativa();
     else if(id==='safe') renderSafe();
+    else if(id==='audit') renderForecastAudit();
   }catch(e){ console.warn('refreshAll:',e); }
 }
 
@@ -2948,7 +2986,7 @@ function renderChamp(){
         <div style="font-size:16px;color:var(--muted);margin-top:6px">${cfg.campeon.detalle}</div>
       </div>
       <div class="card">${cfg.podio.map((p,i)=>`<div class="trow"><div style="font-size:22px;width:34px">${['🥇','🥈','🥉'][i]}</div><div class="tname">${p[0]}</div><div style="font-size:16px;color:var(--muted)">${p[1]}</div></div>`).join('')}</div>
-      <div class="card" style="border-color:rgba(240,188,53,.4);font-size:15px;line-height:1.6">🌀 <b>Este torneo es el set de ENTRENAMIENTO del motor Anomalía</b> (ajustado al ${ANOM_MODEL.meta.accFinal}% aquí, a propósito). El test de verdad corre en BetPlay y LaLiga — ver pestaña Motores.</div>
+      <div class="card" style="border-color:rgba(240,188,53,.4);font-size:15px;line-height:1.6">🌀 <b>Este torneo es el set de ENTRENAMIENTO del motor Anomalía</b> (ajustado al ${ANOM_MODEL.meta.accFinal}% aquí, a propósito). La pestaña Validación registra pronósticos antes del partido.</div>
       <div class="stitle">🌀 Anomalías documentadas del torneo</div>
       <div class="card" style="font-size:15px;line-height:1.6">${ANOMALIAS_WC.map(x=>`<div style="padding:5px 0 5px 8px;border-left:2px solid rgba(240,188,53,.5);margin-bottom:6px">${x}</div>`).join('')}</div>`;
     return;
@@ -3473,8 +3511,8 @@ function renderComparativa(){
   // Tarjeta del experimento de sobreajuste
   const anAcc=wf.tot.anomalia?(wf.hits.anomalia/wf.tot.anomalia*100).toFixed(1):null;
   h+=`<div class="card" style="border-color:rgba(240,188,53,.4);font-size:15px;line-height:1.6"><b>🌀 Experimento en curso — ¿transfiere el clon de la casa?</b><br>`+
-    `<b>Paso 1 (hecho):</b> Anomalía entrenada con el Mundial 2026 — <b>${ANOM_MODEL.meta.accFinal}%</b> (${ANOM_MODEL.meta.partidos}/${ANOM_MODEL.meta.partidos}) en entrenamiento, 74 parámetros. Usa cuotas reales de la casa cuando existen.<br>`+
-    `<b>Paso 2 (este torneo):</b> ${anAcc!==null?`va en <b>${anAcc}%</b> (${wf.hits.anomalia}/${wf.tot.anomalia}) fuera de muestra`:'esperando partidos'}. `+
+    `<b>Paso 1 (hecho):</b> Anomalía entrenada con el Mundial 2026 — <b>${ANOM_MODEL.meta.accFinal}%</b> (${ANOM_MODEL.meta.partidos}/${ANOM_MODEL.meta.partidos}) en una reconstrucción con memoria de resultados.<br>`+
+    `<b>Paso 2 (este torneo):</b> ${anAcc!==null?`va en <b>${anAcc}%</b> (${wf.hits.anomalia}/${wf.tot.anomalia}) en el historial retrospectivo`:'esperando partidos'}. `+
     `Si se queda cerca del ELO o por debajo, el 100% del entrenamiento era memoria, no conocimiento.</div>`;
   // 🧠 AUTODIAGNÓSTICO DE ANOMALÍA (se recalibra sola en cada sincronización)
   const at=wf.anomTuned;
@@ -3844,66 +3882,126 @@ function avalLine(av){
   if(av.ok) return '<div style="font-size:13px;color:var(--dim);margin-top:10px">✓ Esta liga cumple'+(av.pocos?' (pocos datos aún)':': acertó '+av.hit+' de '+av.n+' ('+pc+'%) cuando dijo 80% o más')+'</div>';
   return '<div style="font-size:13.5px;color:var(--red);margin-top:10px;line-height:1.5">⚠ Esta liga no cumple: acertó '+av.hit+' de '+av.n+' ('+pc+'%) cuando dijo 80% o más. No la apuestes como Segura.</div>';
 }
+let safeTodayLoading=false;
+const safeTodayStatus={};
+
+function todaySafeFixtures(t,now){
+  const day=_colDay(now.toISOString());
+  return loadState(t).matches.filter(m=>!m.played&&!m.postponed&&!m.seed&&m.h&&m.a&&
+    m.h!=='TBD'&&m.a!=='TBD'&&_asDate(m.date)>now&&_colDay(m.date)===day);
+}
+
+function todaySafeQuote(m,side,now){
+  const quote=m.auditOdds;
+  if(quote?.kickoff!==+_asDate(m.date) || !(quote.at<=+now && +now-quote.at<=6*3600000)) return null;
+  const price=quote.betplay?.[side];
+  return Number.isFinite(price)&&price>1?price:null;
+}
+
+function todaySafeLeague(t,now){
+  const fixtures=todaySafeFixtures(t,now);
+  if(!fixtures.length) return {status:safeTodayStatus[t]||'Sin partidos de hoy cargados'};
+  if(getWF(t).playedCount<8) return {status:'Modelo en calibración'};
+  const aval=_ligaAval(t);
+  if(!aval.ok) return {status:'Sin aval de la liga'};
+  const goals=_goalsModel(t), learn=trampaAprendizaje(t);
+  learn.ref=_trampaRef(t);
+  const picks=[];
+  for(const m of fixtures){
+    const p=predictMatch(t,m);
+    let trap=null;
+    try{ trap=trampaConfianza(t,m,p,learn); if(trap) trampaRegistrar(t,m,trap); }catch(e){}
+    for(const pick of _safeCands(t,m,p,goals,trap)){
+      if(pick.conf<SEGURA_MIN) continue;
+      const price=pick.market==='directo'?todaySafeQuote(m,pick.favSide,now):null;
+      picks.push({...pick,price,expected:price===null?null:pick.prob*price-1});
+    }
+  }
+  const sorted=picks.sort((a,b)=>b.conf-a.conf);
+  const direct=sorted.filter(x=>x.market==='directo');
+  return {status:'Sin Segura hoy',aval,pick:direct[0]||sorted[0],direct};
+}
+
+function bestTodayGain(rows){
+  let best=null;
+  for(const row of rows){
+    for(const pick of row.direct||[]){
+      if(pick.expected>0&&(!best||pick.expected>best.pick.expected)) best={row,pick};
+    }
+  }
+  return best;
+}
+
+async function syncSafeToday(){
+  if(safeTodayLoading) return;
+  safeTodayLoading=true;
+  renderSafe();
+  const now=new Date(), day=_colDay(now.toISOString());
+  const next=new Date(day+'T12:00:00Z'); next.setUTCDate(next.getUTCDate()+1);
+  const days=[day,next.toISOString().slice(0,10)];
+  try{
+    for(let i=0;i<SAFE_TODAY_LEAGUES.length;i+=4){
+      await Promise.allSettled(SAFE_TODAY_LEAGUES.slice(i,i+4).map(async ([t,label,apiLeague])=>{
+        const cfg=TORNEOS[t], base='https://site.api.espn.com/apis/site/v2/sports/soccer/'+cfg.espn+'/scoreboard';
+        const fetched=await Promise.allSettled(days.map(d=>fetchJSON(base+'?dates='+d.replace(/-/g,''),8000)));
+        const feeds=fetched.filter(r=>r.status==='fulfilled'&&Array.isArray(r.value.events)&&r.value.leagues?.length);
+        if(!feeds.length){ safeTodayStatus[t]='Calendario no disponible'; return; }
+        safeTodayStatus[t]=feeds.length===days.length?'Sin partidos pendientes hoy':'Calendario parcial';
+        for(const feed of feeds) parseEvents(t,feed.value.events.filter(m=>_colDay(m.date)===day));
+        invalidateWF(t);
+        if(!todaySafeFixtures(t,new Date()).length) return;
+        if(getWF(t).playedCount<8){
+          try{ await yearLoad(t,cfg,base); invalidateWF(t); }catch(e){ console.warn('Historial:',t,e); }
+        }
+        if(!getApiKey()||!todaySafeLeague(t,new Date()).direct?.length) return;
+        const idx=Object.create(null), oddsDays=new Set();
+        for(const m of todaySafeFixtures(t,new Date())){
+          idx[_norm(m.h)+'|'+_norm(m.a)]=m;
+          oddsDays.add(_asDate(m.date).toISOString().slice(0,10));
+        }
+        for(const d of oddsDays) await _applyDayOdds({...cfg,apiLeague,apiSeason:cfg.apiSeason||Number(cfg.inicio.slice(0,4))},d,idx,true);
+        saveState(t);
+      }));
+    }
+  }finally{
+    safeTodayLoading=false;
+    if(document.getElementById('page-safe')?.classList.contains('active')) renderSafe();
+  }
+}
+
 function renderSafe(){
-  const pg=document.getElementById('page-safe'); if(!pg) return;
-  const t=ACTIVE;
-  const hist=renderSeguraHistorial(t);
-  const det=(tt,body,big)=>body?'<details class="more" style="margin-top:16px"><summary'+(big?' style="font-size:15px;color:var(--text)"':'')+'>'+tt+'</summary>'+body+'</details>':'';
-  const histH=det('Historial · '+(window._segSum||'ver'),hist,true);
-  const r=safestOfDay(t);
-  let h='';   // orden: La más firme → próximos → Anomalía → trampas → historial
-  const foot='<div class="zline">Ninguna apuesta es 100% segura · juega solo lo que puedas perder</div>';
-  if(!r.ready){ h+='<div class="card" style="color:var(--muted);font-size:14.5px">'+(r.reason||'Sin datos')+'</div>'; pg.innerHTML=h+histH+foot; return; }
-  let anHtml=''; const seenDay={};
-  (r.anomPicks||[]).forEach(z=>{ const cv=z.cv; if(cv.clase==='B'){ try{ seguraRegistrar(t,{m:z.m,label:'↺ '+cv.label,market:'contra',code:cv.c,prob:cv.p,cuota:cv.odd,favSide:z.tr.favSide},'vigilar','vivo'); }catch(e){} } });   // se guardan, no se muestran
-  const anA=(r.anomPicks||[]).filter(z=>z.cv.clase==='A');
-  if(anA.length){
-    anHtml='<div class="stitle">Contra el favorito · experimental</div><div style="font-size:12px;color:var(--dim);margin:-4px 2px 10px">Experimental: aún sin historial que la respalde. Apuesta poco.</div>';
-    anA.slice(0,4).forEach(z=>{ const cv=z.cv, m=z.m, sp=shortPair(m.h,m.a), f=z.tr.favShort, c=cv.casa;
-      anHtml+='<div class="card'+(_anotGet(t)[m.id]?' anotada':'')+'"><div style="font-size:13px;color:var(--muted);text-transform:none">'+_fmtDayCol(m.date)+' · '+_fmtHrCol(m.date)+'</div>';
-      anHtml+='<div style="font-size:17px;font-weight:600;margin-top:6px">'+m.h+' <span style="color:var(--dim);font-weight:400">vs</span> '+m.a+'</div>';
-      anHtml+=(cv.clase==='A'?'<div class="bet bet-yes"><span class="bw">APOSTAR ↺</span><span class="bd">'+cv.label+' · cuota '+cv.odd.toFixed(2)+'<br><span style="color:var(--muted)">valor +'+Math.round(cv.ev*100)+'% · acierta ≈'+Math.round(cv.p*100)+'%</span></span></div>'
-        :'<div class="bet" style="background:var(--gold-soft);color:var(--gold)"><span class="bw">ESPERAR</span><span class="bd" style="color:var(--text)">'+cv.label+' · cuota '+cv.odd.toFixed(2)+'<br><span style="color:var(--muted)">convenía a la casa, pero el valor es dudoso</span></span></div>');
-      anHtml+='<div style="margin-top:10px">'+anotBox(t,m.id,'Ya la anoté')+'</div>';
-      anHtml+='<div style="font-size:13px;color:var(--muted);margin-top:10px;line-height:1.5">A la casa le conviene que no gane '+f+': si gana, paga ≈ '+c.out[c.fav].pay.toFixed(2)+'× lo apostado; si empata, ≈ '+c.out.D.pay.toFixed(2)+'×.</div>';
-      anHtml+='<details class="more"><summary>Por qué</summary><div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:4px"><div>· '+f+' está muy apostado (≈'+Math.round(c.sobreFav*100)+'% más dinero del que pide su precio)</div><div>· El empate casi no concentra dinero: es el pozo pequeño</div><div>· Cuota del favorito '+Math.round(z.tr.crowd*100)+'% · real estimado ≈'+Math.round(z.tr.indep*100)+'%</div><div style="color:var(--dim);margin-top:4px">El dinero real por resultado no es público: es una estimación. Nada garantiza el resultado.</div></div></details></div>';
-      const dk=_shDay(m.date); if(cv.clase==='A'&&!seenDay[dk]){ seenDay[dk]=1; try{ seguraRegistrar(t,{m,label:'↺ '+cv.label,market:'contra',code:cv.c,prob:cv.p,cuota:cv.odd,favSide:z.tr.favSide},'trampa','vivo'); }catch(e){} }
-    });
+  const page=document.getElementById('page-safe'); if(!page) return;
+  const now=new Date();
+  const rows=SAFE_TODAY_LEAGUES.map(([t,label])=>({t,label,...todaySafeLeague(t,now)}));
+  const urgent=bestTodayGain(rows);
+  let html='<div class="stitle">Segura hoy</div><div class="card">'+
+    '<button class="mbtn" onclick="syncSafeToday()"'+(safeTodayLoading?' disabled':'')+'>'+
+    (safeTodayLoading?'Actualizando ligas…':'Actualizar todas las ligas')+'</button></div>';
+  for(const row of rows){
+    const highlighted=urgent?.row===row;
+    const pick=highlighted?urgent.pick:row.pick;
+    html+='<section class="card"'+(highlighted?' style="border:2px solid var(--gold);background:var(--gold-soft)"':'')+'>';
+    html+='<div style="font-weight:700">'+row.label+'</div>';
+    if(!pick){
+      html+='<div style="font-size:13px;color:var(--muted);margin-top:5px">'+row.status+'</div></section>';
+      continue;
+    }
+    const m=pick.m, team=pick.favSide==='H'?m.h:m.a;
+    const label=pick.market==='directo'?'Gana '+team:pick.market==='no_pierde'?team+' gana o empata':pick.label;
+    try{ seguraRegistrar(row.t,{...pick,label,cuota:pick.price},'segura','vivo'); }catch(e){}
+    if(highlighted) html+='<div style="color:var(--gold);font-weight:800;margin-top:6px">URGENTE · Mayor ganancia esperada del día</div>';
+    html+='<div style="font-size:13px;color:var(--muted);margin-top:5px">'+auditEscape(m.h)+' vs '+auditEscape(m.a)+' · '+_fmtHrCol(m.date)+'</div>'+
+      '<div style="margin-top:7px"><strong>'+auditEscape(label)+'</strong> · '+Math.round(pick.conf*100)+'% estimado</div>';
+    if(pick.price!==null) html+='<div style="font-size:13px;margin-top:5px">BetPlay '+pick.price.toFixed(2)+' · EV '+(pick.expected*100).toFixed(1)+'%</div>';
+    html+='<div style="margin-top:7px">'+anotBox(row.t,m.id,'Ya la anoté')+'</div></section>';
   }
-  const trHtml=(r.trampas&&r.trampas.length)?('<div class="stitle">Favoritos engañosos</div>'+r.trampas.filter(z=>!(r.anomPicks||[]).some(a=>a.m.id===z.m.id)).map(z=>renderTrampaCard(z.tr,z.m)).join('')):'';
-  const trLearn=renderTrampaAprendizaje(t);
-  if(!r.best){ h+='<div class="stitle">La más firme</div><div class="card"><div style="font-size:22px;font-weight:600">Hoy no hay segura</div><div style="font-size:13.5px;color:var(--muted);margin-top:4px">Ninguna jugada pasa los filtros. Mejor no forzar.</div></div>'; h+=det('Más detalle',anHtml+trHtml+trLearn); pg.innerHTML=h+histH+foot; return; }
-  const x=r.best; const conf=Math.round(x.conf*100);
-  if(x.tier==='muy'){ try{ seguraRegistrar(t,x,'segura','vivo'); }catch(e){} }
-  else { try{ seguraRegistrar(t,x,'firme','vivo'); }catch(e){} }
-  const firm=x.tier==='muy';
-  const tierTxt=x.tier==='muy'?'Segura (≥80%)':x.tier==='sinaval'?'Sin aval en esta liga':x.tier==='firme'?'Firme · no llega al 80%':'Poco firme';
-  h+='<div class="stitle">'+(firm?'Segura de hoy':'Hoy no hay Segura')+'</div>';
-  h+='<div class="card'+(firm&&_anotGet(t)[x.m.id]?' anotada':'')+'">';
-  h+='<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted)"><span style="text-transform:none">'+_fmtDayCol(x.m.date)+' · '+_fmtHrCol(x.m.date)+'</span>'+(firm?'<span style="color:var(--green)">Segura</span>':'')+'</div>';
-  h+='<div style="font-size:17px;font-weight:600;margin-top:8px">'+x.m.h+' <span style="color:var(--dim);font-weight:400">vs</span> '+x.m.a+'</div>';
-  if(firm){ h+='<div class="bet bet-yes"><span class="bw">APOSTAR</span><span class="bd">'+x.label+'<br><span style="color:var(--muted)">acierta ≈'+conf+'%'+(x.cuota?(' · cuota '+x.cuota.toFixed(2)):'')+'</span></span></div>'; h+=avalLine(r.aval); h+='<div style="margin-top:10px">'+anotBox(t,x.m.id,'Ya la anoté')+'</div>'; }
-  else { h+='<div class="bet bet-no"><span class="bw">NO APOSTAR</span><span class="bd">'+(x.tier==='sinaval'?'Esta liga aún no cumple su 80%':'Llega a '+conf+'%; la Segura pide 80%')+'</span></div>';
-    h+='<div style="font-size:13px;color:var(--dim);margin-top:10px">Lo más cercano, solo para mirar: '+x.label+(x.cuota?(' · cuota '+x.cuota.toFixed(2)):'')+'</div>'; if(x.tier==='sinaval') h+=avalLine(r.aval); }
-  if(x.isGold&&r.aval.ok) h+='<div style="font-size:13px;color:var(--gold);margin-top:10px">🥇 Además bien pagada: retorno esperado '+(x.ev>0?'+':'')+Math.round(x.ev*100)+'%</div>';
-  h+=_porQueHtml(t,x,r.aval);
-  h+='</div>';
-  if(r.gold && r.gold!==x && !x.isGold && r.aval.ok){ const g=r.gold;
-    h+='<div class="card"><div style="font-size:13px;color:var(--gold)">🥇 Oportunidad de oro</div><div style="font-size:15.5px;font-weight:600;margin-top:4px">'+g.label+' <span style="color:var(--dim);font-weight:400">· '+g.sp.hs+' vs '+g.sp.as+'</span></div><div style="font-size:13px;color:var(--muted);margin-top:2px">acierta ≈'+Math.round(g.conf*100)+'% · cuota '+(g.cuota?g.cuota.toFixed(2):'?')+' · retorno '+(g.ev>0?'+':'')+Math.round(g.ev*100)+'%</div></div>'; }
-  // 📅 Todos los partidos próximos: la mejor jugada de cada uno, por día. Verde = Segura (≥80%).
-  const bestBy={}; r.all.forEach(c=>{ if(!bestBy[c.m.id]||c.conf>bestBy[c.m.id].conf) bestBy[c.m.id]=c; });
-  const lst=Object.values(bestBy).sort((a,b)=>(a.m.date||'').localeCompare(b.m.date||'')||b.conf-a.conf);
-  if(lst.length){
-    h+='<div class="stitle">Partidos próximos ('+lst.length+')</div><div class="card" style="padding-top:4px;padding-bottom:4px">';
-    let dia='';
-    lst.forEach(o=>{ const dk=_shDay(o.m.date), cf=Math.round(o.conf*100), seg=o.conf>=SEGURA_MIN&&r.aval.ok, on=!!_anotGet(t)[o.m.id];
-      if(dk!==dia){ dia=dk; h+='<div style="font-size:12.5px;color:var(--dim);text-transform:none;margin:10px 0 2px">'+_fmtDayCol(o.m.date)+'</div>'; }
-      h+='<div class="anot-row'+(on?' anotada':'')+'" style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border);font-size:13.5px">'+anotBox(t,o.m.id)
-        +'<span style="flex:1"><b style="font-weight:600">'+o.sp.hs+' vs '+o.sp.as+'</b> <span style="color:var(--dim)">· '+_fmtHrCol(o.m.date)+'</span><br><span style="color:var(--muted)">'+o.label+(o.cuota?(' @'+o.cuota.toFixed(2)):'')+'</span></span>'
-        +'<span style="font-size:13px;font-weight:600;color:'+(seg?'var(--green)':'var(--dim)')+'">'+cf+'%'+(seg?' ✓':'')+'</span></div>'; });
-    h+='<div style="font-size:12px;color:var(--dim);padding:8px 0 4px">'+(r.aval.ok?'Verde = Segura (≥'+Math.round(SEGURA_MIN*100)+'%). Las demás son solo para que veas el partido: no llegan al nivel Segura.':'En esta liga ninguna se marca como Segura porque el 80% no se ha cumplido (ver arriba). Son solo para que veas el partido.')+'</div></div>';
-  }
-  pg.innerHTML=h+det('Más detalle (contra el favorito y trampas)',anHtml+trHtml+trLearn)+histH+foot;
+  const leagueDetail=safestOfDay(ACTIVE);
+  const todayIds=new Set(todaySafeFixtures(ACTIVE,now).map(m=>m.id));
+  const traps=(leagueDetail.trampas||[]).filter(z=>todayIds.has(z.m.id));
+  if(traps.length) html+='<details class="more"><summary>Favoritos engañosos de hoy</summary>'+traps.map(z=>renderTrampaCard(z.tr,z.m)).join('')+'</details>';
+  const history=renderSeguraHistorial(ACTIVE);
+  if(history) html+='<details class="more"><summary>Historial · '+auditEscape(TORNEOS[ACTIVE].nombre)+'</summary>'+history+'</details>';
+  page.innerHTML=html+'<div class="zline">Ninguna apuesta es 100% segura · juega solo lo que puedas perder</div>';
 }
 // ==================== 🚨 OPORTUNIDAD DE ORO ====================
 // Alerta SOLO si: (a) Anomalía consolidada (≥20 evaluados y le gana a la casa en Brier),
@@ -4167,7 +4265,7 @@ async function boot(){
   }
 }
 // ==================== AUTO-ACTUALIZACIÓN (iPhone: sin reinstalar) ====================
-const APP_VERSION="v5.62 · 5 dic 2026";
+const APP_VERSION="v5.64 · Segura hoy";
 // Al tocar el sello: solo informa la versión (sin globo, sin recargas en bucle)
 // ===== Actualización real (iOS guarda copias viejas de apps de la pantalla de inicio) =====
 // Pide la página publicada SIN caché, compara versiones y, si la publicada es MÁS NUEVA, la carga con un parámetro
@@ -4189,6 +4287,159 @@ async function checkForUpdate(manual){
       if(manual===true) showToast('Hay una versión nueva ('+live.split(' ')[0]+') pero este teléfono sigue mostrando la anterior. Cierra la app del todo y ábrela de nuevo.');
     } else if(manual===true) showToast(d==='same'?'✅ Ya tienes la última versión ('+APP_VERSION.split(' ')[0]+').':'Tu versión ('+APP_VERSION.split(' ')[0]+') es más nueva que la publicada.');
   }catch(e){ if(manual===true) showToast('No pude comprobar actualizaciones: '+e.message); }
+}
+
+
+const AUDIT_HOUR=3600000;
+const AUDIT_SIDES=['H','D','A'];
+const AUDIT_MODELS={base:'FootIQ original',elo:'Elo',goals:'Dixon–Coles',market:'Mercado sin margen',blend:'Goles + mercado'};
+let auditStorageFailed=false;
+
+function recordAuditOdds(m,row,fixture,now=Date.now()){
+  const kickoff=+_asDate(m.date);
+  const at=+_asDate(row.update);
+  if(m.played || m.postponed || !(kickoff>now) ||
+     kickoff!==+_asDate(row.fixture?.date || fixture?.date) ||
+     !(at<=now && now-at<=6*AUDIT_HOUR)) return;
+  const books=[];
+  for(const bk of row.bookmakers||[]){
+    const market=(bk.bets||[]).find(b=>Number(b.id)===1 || /^(match winner|1x2)$/i.test(b.name||''));
+    if(!market) continue;
+    const find=pattern=>Number(market.values?.find(v=>pattern.test(v.value))?.odd);
+    const odds={H:find(/^(home|1)$/i),D:find(/^(draw|x)$/i),A:find(/^(away|2)$/i)};
+    if(!AUDIT_SIDES.every(k=>Number.isFinite(odds[k])&&odds[k]>1)) continue;
+    books.push({name:bk.name,odds});
+  }
+  if(!books.length || m.auditOdds?.at>at) return;
+  const mean={pH:0,pD:0,pA:0};
+  for(const book of books){
+    const p=_devig(book.odds.H,book.odds.D,book.odds.A);
+    for(const k of AUDIT_SIDES) mean['p'+k]+=p['p'+k]/books.length;
+  }
+  const bp=books.find(b=>_norm(b.name)==='betplay');
+  m.auditOdds={kickoff,at,market:mean,books:books.length,betplay:bp?.odds||null};
+}
+
+function auditForecastModels(t,matches,now){
+  const elo=Object.create(null), games=Object.create(null), goals=_gsNew();
+  let home=0, draw=0, away=0;
+  const advantage=()=>home+draw+away<12?55:Math.max(0,Math.min(150,400*Math.log10(Math.max(0.2,(home+draw/2)/Math.max(1,away+draw/2)))));
+  const played=matches.filter(m=>m.played&&!m.postponed&&Number.isInteger(m.sh)&&Number.isInteger(m.sa)&&
+    m.sh>=0&&m.sa>=0&&+_asDate(m.date)<now).sort((a,b)=>+_asDate(a.date)- +_asDate(b.date));
+  for(const m of played){
+    const h=_norm(m.h), a=_norm(m.a);
+    // Solo marcadores confirmados. El xG del historial anterior no garantiza la identidad del partido.
+    eloUpdate(elo,h,a,m.sh,m.sa,advantage()+_altBonus(m.h,m.a),games,null);
+    _gsAdd(goals,{h,a,sh:m.sh,sa:m.sa});
+    if(m.sh>m.sa) home++; else if(m.sa>m.sh) away++; else draw++;
+  }
+  return m=>{
+    const h=_norm(m.h), a=_norm(m.a);
+    const dr=played.length<12?TORNEOS[t].baseDraw:Math.max(0.14,Math.min(0.36,draw/played.length));
+    const pElo=eloProb(elo[h]??1500,elo[a]??1500,dr,advantage()+_altBonus(m.h,m.a));
+    const g=_gsProb(goals,h,a);
+    const base=predictMatch(t,m);
+    const odds=m.auditOdds;
+    const fresh=odds?.kickoff===+_asDate(m.date)&&odds.at<=now&&now-odds.at<=6*AUDIT_HOUR;
+    const market=fresh?odds.market:null;
+    return {probabilities:{base:{pH:base.pH,pD:base.pD,pA:base.pA},elo:pElo,
+      goals:g?{pH:g.pH,pD:g.pD,pA:g.pA}:null,market,blend:g&&market?_blend(market,g,0.6):null},
+      quote:fresh?odds:null};
+  };
+}
+
+function auditLoad(t){
+  try{
+    const records=JSON.parse(localStorage.getItem('fiq2_forecast_audit_v1_'+t)||'[]');
+    if(Array.isArray(records)) return records;
+  }catch(e){}
+  auditStorageFailed=true;
+  return null;
+}
+
+function captureForecastAudit(t,now=Date.now()){
+  const records=auditLoad(t);
+  if(!records || TORNEOS[t]?.estado!=='activo') return records||[];
+  const matches=loadState(t).matches;
+  const key=m=>String(m.id)+'|'+ +_asDate(m.date);
+  const seen=new Set(records.map(r=>r.id+'|'+r.kickoff));
+  const upcoming=matches.filter(m=>{
+    const kickoff=+_asDate(m.date);
+    return !m.played&&!m.postponed&&!m.seed&&m.h!=='TBD'&&m.a!=='TBD'&&kickoff>now&&kickoff-now<=24*AUDIT_HOUR&&!seen.has(key(m));
+  });
+  if(!upcoming.length) return records;
+  const predict=auditForecastModels(t,matches,now);
+  for(const m of upcoming){
+    if(seen.has(key(m))) continue;
+    records.push({id:String(m.id),home:m.h,away:m.a,kickoff:+_asDate(m.date),at:now,version:APP_VERSION,...predict(m)});
+    seen.add(key(m));
+  }
+  try{
+    localStorage.setItem('fiq2_forecast_audit_v1_'+t,JSON.stringify(records));
+    auditStorageFailed=false;
+  }catch(e){ auditStorageFailed=true; }
+  return records;
+}
+
+function auditResults(t,records){
+  const matches=new Map(loadState(t).matches.map(m=>[String(m.id)+'|'+ +_asDate(m.date),m]));
+  return records.map(r=>{
+    const m=matches.get(r.id+'|'+r.kickoff);
+    const valid=m?.played&&!m.postponed&&Number.isInteger(m.sh)&&Number.isInteger(m.sa)&&m.sh>=0&&m.sa>=0;
+    return {...r,result:valid?(m.sh>m.sa?'H':m.sh<m.sa?'A':'D'):null};
+  });
+}
+
+function auditEscape(value){
+  return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderForecastAudit(){
+  const records=auditResults(ACTIVE,captureForecastAudit(ACTIVE));
+  const completed=records.filter(r=>r.result);
+  const paired=completed.filter(r=>Object.keys(AUDIT_MODELS).every(k=>{
+    const p=r.probabilities[k];
+    return p&&AUDIT_SIDES.every(side=>Number.isFinite(p['p'+side]));
+  }));
+  let html='<div class="stitle">Validación 1X2</div><div class="card">'+records.length+' registrados · '+completed.length+
+    ' con resultado · '+paired.length+' comparables<p>Se guarda el primer pronóstico emitido en las 24 horas previas. Abre Validación o sincroniza dentro de esa ventana.</p>'+
+    '<button class="mbtn" onclick="exportForecastAudit()">Exportar registro JSON</button></div>';
+  if(auditStorageFailed) html+='<div class="card">El registro local no está disponible.</div>';
+  if(paired.length){
+    html+='<div class="card"><p>Mismos partidos para todos los motores. Brier más bajo indica mejores probabilidades.</p><table class="standings-table"><thead><tr><th>Motor</th><th>Aciertos</th><th>Brier</th></tr></thead><tbody>';
+    for(const [key,label] of Object.entries(AUDIT_MODELS)){
+      const hits=paired.filter(r=>argMax3(r.probabilities[key])===r.result).length;
+      const brier=paired.reduce((total,r)=>total+brierOf(r.probabilities[key],r.result),0)/paired.length;
+      html+='<tr><td>'+label+'</td><td>'+hits+'/'+paired.length+'</td><td>'+brier.toFixed(3)+'</td></tr>';
+    }
+    html+='</tbody></table></div>';
+  } else {
+    html+='<div class="card">Aún no hay partidos finalizados con pronósticos de todos los motores y una cuota de mercado registrada.</div>';
+  }
+  for(const r of records.slice().sort((a,b)=>b.at-a.at).slice(0,20)){
+    const labels={H:'Local',D:'Empate',A:'Visitante'};
+    const p=r.probabilities.base;
+    const prices=r.quote?.betplay;
+    const values=AUDIT_SIDES.map(k=>labels[k]+' '+(100*p['p'+k]).toFixed(0)+'%'+
+      (prices?' · BetPlay '+prices[k].toFixed(2)+' · EV '+((p['p'+k]*prices[k]-1)*100).toFixed(1)+'%':'')).join('<br>');
+    html+='<div class="card"><b>'+auditEscape(r.home)+' – '+auditEscape(r.away)+'</b><br>'+
+      _fmtDayCol(new Date(r.kickoff).toISOString())+' '+_fmtHrCol(new Date(r.kickoff).toISOString())+
+      (r.result?' · Resultado: '+labels[r.result]:'')+'<p>'+values+'</p>'+
+      (prices?'':'Sin cuota BetPlay identificada')+'</div>';
+  }
+  document.getElementById('page-audit').innerHTML=html;
+}
+
+function exportForecastAudit(){
+  const records=auditResults(ACTIVE,auditLoad(ACTIVE)||[]);
+  const url=URL.createObjectURL(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='footiq-validacion-'+ACTIVE+'.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
 boot();
