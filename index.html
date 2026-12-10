@@ -399,13 +399,13 @@ details.more>summary{padding:10px 0!important;}
   <div class="ov-ball">⚽</div>
   <div class="ov-title">FootIQ · Multi-Torneo</div>
   <div class="ov-sub" id="ovSub">Cargando motores de predicción</div>
-  <div style="font-size:15px;color:var(--gold);font-weight:700;margin-top:2px">🗓️ Versión v5.62 · 5 dic 2026 · 🔒 Segura + ⚠️ Detector de trampas</div>
+  <div style="font-size:15px;color:var(--gold);font-weight:700;margin-top:2px">Versión <span id="welcomeVersion"></span></div>
   <div class="ov-prog"><div class="ov-fill" id="progFill"></div></div>
   <div class="ov-step" id="stepMsg">Iniciando...</div>
 </div>
 
 <div class="topbar">
-  <div class="logo">Foot<em>IQ</em> <span id="verStamp" onclick="checkForUpdate(true)" style="font-size:13px;opacity:.7;font-weight:600;color:var(--gold);cursor:pointer" title="Tocar para buscar actualización">v5.62</span></div>
+  <div class="logo">Foot<em>IQ</em> <span id="verStamp" onclick="checkForUpdate(true)" style="font-size:13px;opacity:.7;font-weight:600;color:var(--gold);cursor:pointer" title="Tocar para buscar actualización"></span></div>
   <div class="spacer"></div>
   <span class="col-time" id="colTime">—</span>
   <span class="sync-status" id="syncStatus"></span>
@@ -3055,7 +3055,15 @@ function renderChamp(){
 // ==================== RENDER PARTIDOS ====================
 // ==================== FECHAS EN HORA DE COLOMBIA ====================
 function _asDate(iso){ if(!iso) return new Date(NaN); let x=String(iso); if(!/[zZ]|[+-]\d\d:?\d\d$/.test(x)) x=x+'Z'; return new Date(x); }
-function _colDay(iso){ const d=_asDate(iso); return isNaN(d)?'' : d.toLocaleDateString('en-CA',{timeZone:'America/Bogota'}); }
+const colDayFormatter=new Intl.DateTimeFormat('en-CA',{
+  timeZone:'America/Bogota', year:'numeric', month:'2-digit', day:'2-digit'
+});
+function _colDay(iso){
+  const date=_asDate(iso);
+  if(isNaN(date)) return '';
+  const parts=Object.fromEntries(colDayFormatter.formatToParts(date).map(({type,value})=>[type,value]));
+  return parts.year+'-'+parts.month+'-'+parts.day;
+}
 function _fmtDayCol(iso){ const d=_asDate(iso); if(isNaN(d)) return ''; const x=d.toLocaleDateString('es-CO',{weekday:'short',day:'numeric',month:'short',timeZone:'America/Bogota'}); return x.charAt(0).toUpperCase()+x.slice(1); }
 function _fmtHrCol(iso){ const d=_asDate(iso); return isNaN(d)?'' : d.toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit',timeZone:'America/Bogota'}); }
 function renderHoy(){
@@ -3882,13 +3890,15 @@ function avalLine(av){
   if(av.ok) return '<div style="font-size:13px;color:var(--dim);margin-top:10px">✓ Esta liga cumple'+(av.pocos?' (pocos datos aún)':': acertó '+av.hit+' de '+av.n+' ('+pc+'%) cuando dijo 80% o más')+'</div>';
   return '<div style="font-size:13.5px;color:var(--red);margin-top:10px;line-height:1.5">⚠ Esta liga no cumple: acertó '+av.hit+' de '+av.n+' ('+pc+'%) cuando dijo 80% o más. No la apuestes como Segura.</div>';
 }
+const SAFE_LOOKAHEAD_DAYS=8;
 let safeTodayLoading=false;
+let safeTodayChecked=0;
 const safeTodayStatus={};
 
-function todaySafeFixtures(t,now){
-  const day=_colDay(now.toISOString());
+function upcomingSafeFixtures(t,now){
+  const end=+now+SAFE_LOOKAHEAD_DAYS*86400000;
   return loadState(t).matches.filter(m=>!m.played&&!m.postponed&&!m.seed&&m.h&&m.a&&
-    m.h!=='TBD'&&m.a!=='TBD'&&_asDate(m.date)>now&&_colDay(m.date)===day);
+    m.h!=='TBD'&&m.a!=='TBD'&&_asDate(m.date)>now&&_asDate(m.date)<=end);
 }
 
 function todaySafeQuote(m,side,now){
@@ -3899,8 +3909,8 @@ function todaySafeQuote(m,side,now){
 }
 
 function todaySafeLeague(t,now){
-  const fixtures=todaySafeFixtures(t,now);
-  if(!fixtures.length) return {status:safeTodayStatus[t]||'Sin partidos de hoy cargados'};
+  const fixtures=upcomingSafeFixtures(t,now);
+  if(!fixtures.length) return {status:safeTodayStatus[t]||'Sin próximos partidos cargados'};
   if(getWF(t).playedCount<8) return {status:'Modelo en calibración'};
   const aval=_ligaAval(t);
   if(!aval.ok) return {status:'Sin aval de la liga'};
@@ -3917,15 +3927,15 @@ function todaySafeLeague(t,now){
       picks.push({...pick,price,expected:price===null?null:pick.prob*price-1});
     }
   }
-  const sorted=picks.sort((a,b)=>b.conf-a.conf);
+  const sorted=picks.sort((a,b)=>_asDate(a.m.date)-_asDate(b.m.date)||b.conf-a.conf);
   const direct=sorted.filter(x=>x.market==='directo');
-  return {status:'Sin Segura hoy',aval,pick:direct[0]||sorted[0],direct};
+  return {status:'Ningún partido cumple los filtros',aval,pick:sorted[0],direct};
 }
 
 function bestTodayGain(rows){
   let best=null;
   for(const row of rows){
-    for(const pick of row.direct||[]){
+    for(const pick of (row.direct||[]).filter(pick=>pick===row.pick&&_colDay(pick.m.date)===_colDay(new Date().toISOString()))){
       if(pick.expected>0&&(!best||pick.expected>best.pick.expected)) best={row,pick};
     }
   }
@@ -3935,34 +3945,45 @@ function bestTodayGain(rows){
 async function syncSafeToday(){
   if(safeTodayLoading) return;
   safeTodayLoading=true;
-  renderSafe();
-  const now=new Date(), day=_colDay(now.toISOString());
-  const next=new Date(day+'T12:00:00Z'); next.setUTCDate(next.getUTCDate()+1);
-  const days=[day,next.toISOString().slice(0,10)];
+  safeTodayChecked=0;
   try{
+    renderSafe();
+    const now=new Date();
+    const first=_colDay(now.toISOString()).replace(/-/g,'');
+    const last=new Date(+now+SAFE_LOOKAHEAD_DAYS*86400000).toISOString().slice(0,10).replace(/-/g,'');
     for(let i=0;i<SAFE_TODAY_LEAGUES.length;i+=4){
-      await Promise.allSettled(SAFE_TODAY_LEAGUES.slice(i,i+4).map(async ([t,label,apiLeague])=>{
+      const batch=SAFE_TODAY_LEAGUES.slice(i,i+4);
+      const results=await Promise.allSettled(batch.map(async ([t,label,apiLeague])=>{
         const cfg=TORNEOS[t], base='https://site.api.espn.com/apis/site/v2/sports/soccer/'+cfg.espn+'/scoreboard';
-        const fetched=await Promise.allSettled(days.map(d=>fetchJSON(base+'?dates='+d.replace(/-/g,''),8000)));
-        const feeds=fetched.filter(r=>r.status==='fulfilled'&&Array.isArray(r.value.events)&&r.value.leagues?.length);
-        if(!feeds.length){ safeTodayStatus[t]='Calendario no disponible'; return; }
-        safeTodayStatus[t]=feeds.length===days.length?'Sin partidos pendientes hoy':'Calendario parcial';
-        for(const feed of feeds) parseEvents(t,feed.value.events.filter(m=>_colDay(m.date)===day));
+        const feed=await fetchJSON(base+'?dates='+first+'-'+last+'&limit=100',8000).catch(()=>null);
+        if(!Array.isArray(feed?.events)){ safeTodayStatus[t]='Calendario no disponible'; return; }
+        safeTodayStatus[t]='Sin partidos pendientes en los próximos '+SAFE_LOOKAHEAD_DAYS+' días';
+        parseEvents(t,feed.events);
         invalidateWF(t);
-        if(!todaySafeFixtures(t,new Date()).length) return;
+        if(!upcomingSafeFixtures(t,new Date()).length) return;
         if(getWF(t).playedCount<8){
           try{ await yearLoad(t,cfg,base); invalidateWF(t); }catch(e){ console.warn('Historial:',t,e); }
         }
-        if(!getApiKey()||!todaySafeLeague(t,new Date()).direct?.length) return;
+        if(!getApiKey()) return;
+        const {direct}=todaySafeLeague(t,new Date());
+        if(!direct?.length) return;
         const idx=Object.create(null), oddsDays=new Set();
-        for(const m of todaySafeFixtures(t,new Date())){
+        for(const {m} of direct){
           idx[_norm(m.h)+'|'+_norm(m.a)]=m;
           oddsDays.add(_asDate(m.date).toISOString().slice(0,10));
         }
         for(const d of oddsDays) await _applyDayOdds({...cfg,apiLeague,apiSeason:cfg.apiSeason||Number(cfg.inicio.slice(0,4))},d,idx,true);
         saveState(t);
       }));
+      results.forEach((result,index)=>{
+        if(result.status==='rejected') safeTodayStatus[batch[index][0]]='Error al actualizar la liga';
+      });
+      safeTodayChecked+=batch.length;
+      if(document.getElementById('page-safe')?.classList.contains('active')) renderSafe();
     }
+  }catch(error){
+    console.warn('Segura hoy:',error);
+    showToast('No se pudo actualizar Segura hoy. Intenta de nuevo.',false);
   }finally{
     safeTodayLoading=false;
     if(document.getElementById('page-safe')?.classList.contains('active')) renderSafe();
@@ -3973,13 +3994,15 @@ function renderSafe(){
   const page=document.getElementById('page-safe'); if(!page) return;
   const now=new Date();
   const rows=SAFE_TODAY_LEAGUES.map(([t,label])=>({t,label,...todaySafeLeague(t,now)}));
+  rows.sort((a,b)=>(a.pick?+_asDate(a.pick.m.date):Infinity)-(b.pick?+_asDate(b.pick.m.date):Infinity));
+  const next=rows.find(row=>row.pick);
   const urgent=bestTodayGain(rows);
   let html='<div class="stitle">Segura hoy</div><div class="card">'+
     '<button class="mbtn" onclick="syncSafeToday()"'+(safeTodayLoading?' disabled':'')+'>'+
-    (safeTodayLoading?'Actualizando ligas…':'Actualizar todas las ligas')+'</button></div>';
+    (safeTodayLoading?'Actualizando ligas… '+safeTodayChecked+'/'+SAFE_TODAY_LEAGUES.length:'Actualizar todas las ligas')+'</button></div>';
   for(const row of rows){
-    const highlighted=urgent?.row===row;
-    const pick=highlighted?urgent.pick:row.pick;
+    const highlighted=row===next;
+    const pick=row.pick;
     html+='<section class="card"'+(highlighted?' style="border:2px solid var(--gold);background:var(--gold-soft)"':'')+'>';
     html+='<div style="font-weight:700">'+row.label+'</div>';
     if(!pick){
@@ -3989,14 +4012,15 @@ function renderSafe(){
     const m=pick.m, team=pick.favSide==='H'?m.h:m.a;
     const label=pick.market==='directo'?'Gana '+team:pick.market==='no_pierde'?team+' gana o empata':pick.label;
     try{ seguraRegistrar(row.t,{...pick,label,cuota:pick.price},'segura','vivo'); }catch(e){}
-    if(highlighted) html+='<div style="color:var(--gold);font-weight:800;margin-top:6px">URGENTE · Mayor ganancia esperada del día</div>';
-    html+='<div style="font-size:13px;color:var(--muted);margin-top:5px">'+auditEscape(m.h)+' vs '+auditEscape(m.a)+' · '+_fmtHrCol(m.date)+'</div>'+
+    if(highlighted) html+='<div style="color:var(--gold);font-weight:800;margin-top:6px">Próxima Segura</div>';
+    if(urgent?.row===row) html+='<div style="color:var(--gold);margin-top:6px">URGENTE · Mayor ganancia esperada del día</div>';
+    html+='<div style="font-size:13px;color:var(--muted);margin-top:5px">'+auditEscape(m.h)+' vs '+auditEscape(m.a)+' · ' +_fmtDayCol(m.date)+' · '+_fmtHrCol(m.date)+'</div>'+
       '<div style="margin-top:7px"><strong>'+auditEscape(label)+'</strong> · '+Math.round(pick.conf*100)+'% estimado</div>';
     if(pick.price!==null) html+='<div style="font-size:13px;margin-top:5px">BetPlay '+pick.price.toFixed(2)+' · EV '+(pick.expected*100).toFixed(1)+'%</div>';
     html+='<div style="margin-top:7px">'+anotBox(row.t,m.id,'Ya la anoté')+'</div></section>';
   }
   const leagueDetail=safestOfDay(ACTIVE);
-  const todayIds=new Set(todaySafeFixtures(ACTIVE,now).map(m=>m.id));
+  const todayIds=new Set(upcomingSafeFixtures(ACTIVE,now).filter(m=>_colDay(m.date)===_colDay(now.toISOString())).map(m=>m.id));
   const traps=(leagueDetail.trampas||[]).filter(z=>todayIds.has(z.m.id));
   if(traps.length) html+='<details class="more"><summary>Favoritos engañosos de hoy</summary>'+traps.map(z=>renderTrampaCard(z.tr,z.m)).join('')+'</details>';
   const history=renderSeguraHistorial(ACTIVE);
@@ -4266,6 +4290,8 @@ async function boot(){
 }
 // ==================== AUTO-ACTUALIZACIÓN (iPhone: sin reinstalar) ====================
 const APP_VERSION="v5.64 · Segura hoy";
+document.getElementById("verStamp").textContent = APP_VERSION.split(" ")[0];
+document.getElementById("welcomeVersion").textContent = APP_VERSION;
 // Al tocar el sello: solo informa la versión (sin globo, sin recargas en bucle)
 // ===== Actualización real (iOS guarda copias viejas de apps de la pantalla de inicio) =====
 // Pide la página publicada SIN caché, compara versiones y, si la publicada es MÁS NUEVA, la carga con un parámetro
