@@ -595,6 +595,7 @@ const SAFE_TODAY_LEAGUES=[
   ['betplay','Colombia · Liga BetPlay',239],
   ['friendlies','Amistosos internacionales',10],
   ['ucl','UEFA Champions League',2],
+  ['libertadores','Copa Libertadores',13],
   ['nations','UEFA Nations League',5],
   ['uel','UEFA Europa League',3],
   ['laliga','España · LaLiga',140],
@@ -605,16 +606,16 @@ const SAFE_TODAY_LEAGUES=[
   ['ligue1','Francia · Ligue 1',61],
   ['bundesliga','Alemania · Bundesliga',78],
   ['primeira','Portugal · Primeira Liga',94],
-  ['liga2por','Portugal · Liga 2',95],
   ['eredivisie','Países Bajos · Eredivisie',88],
   ['eerste','Países Bajos · Eerste Divisie',89],
   ['argentina','Argentina · Liga Profesional',128],
-  ['paulista','Brasil · Paulista',475]
+  ['paulista','Brasil · Paulista',475],
+  ['brasileirao','Brasil · Brasileirão',71],
+  ['uecl','UEFA Conference League',848]
 ];
 const SAFE_TODAY_ADDITIONS=[
   ['friendlies','Amistosos internacionales','fifa.friendly','2026-01-01','2027-12-31','copa'],
-  ['coppa','Coppa Italia','ita.coppa','2026-08-01','2027-06-30','copa'],
-  ['liga2por','Liga 2','por.2','2026-08-01','2027-06-30','liga'],
+  ['coppa','Coppa Italia','ita.coppa_italia','2026-08-01','2027-06-30','copa'],
   ['eredivisie','Eredivisie','ned.1','2026-08-01','2027-06-30','liga'],
   ['eerste','Eerste Divisie','ned.2','2026-08-01','2027-06-30','liga'],
   ['paulista','Campeonato Paulista','bra.camp.paulista','2026-01-01','2027-12-31','copa']
@@ -3602,7 +3603,7 @@ function updateCLV(){
 // nombres distinguibles (global) — evita "Deportivo" vs "Deportivo"
 const _STOP_G=new Set(['de','fc','cf','ac','cd','ca','club','the','el','la','as','sc','ss','ssc','us','rc','ud','sk','fk','sv','afc','fsv','vfb','vfl','ogc','&']);
 const _GEN_G=new Set(['real','sporting','racing','athletic']);   // palabras que no distinguen (Real Madrid / Real Betis)
-const _ALIAS={'aston villa':'Aston Villa','crystal palace':'Crystal Palace','west ham united':'West Ham','west bromwich albion':'West Brom','queens park rangers':'QPR','sheffield united':'Sheffield Utd','sheffield wednesday':'Sheffield Wed','manchester united':'Man United','manchester city':'Man City','tottenham hotspur':'Tottenham','newcastle united':'Newcastle','wolverhampton wanderers':'Wolves','nottingham forest':'Forest','brighton & hove albion':'Brighton','leeds united':'Leeds','paris saint-germain':'PSG','bayern munich':'Bayern','borussia dortmund':'Dortmund','borussia mönchengladbach':'Gladbach','bayer leverkusen':'Leverkusen','rb leipzig':'Leipzig','eintracht frankfurt':'Frankfurt','inter milan':'Inter','internazionale':'Inter','ac milan':'Milan','atlético madrid':'Atlético Madrid','real sociedad':'Real Sociedad','athletic club':'Athletic','olympique lyonnais':'Lyon','olympique de marseille':'Marsella','marseille':'Marsella','as monaco':'Mónaco','sporting cp':'Sporting','fc porto':'Porto','sl benfica':'Benfica','boca juniors':'Boca','river plate':'River'};
+const _ALIAS={'real madrid':'Real Madrid','santa clara':'Santa Clara','real sociedad':'Real Sociedad','real betis':'Betis','athletic club':'Athletic','atletico madrid':'Atlético Madrid','sporting cp':'Sporting','aston villa':'Aston Villa','crystal palace':'Crystal Palace','west ham united':'West Ham','west bromwich albion':'West Brom','queens park rangers':'QPR','sheffield united':'Sheffield Utd','sheffield wednesday':'Sheffield Wed','manchester united':'Man United','manchester city':'Man City','tottenham hotspur':'Tottenham','newcastle united':'Newcastle','wolverhampton wanderers':'Wolves','nottingham forest':'Forest','brighton & hove albion':'Brighton','leeds united':'Leeds','paris saint-germain':'PSG','bayern munich':'Bayern','borussia dortmund':'Dortmund','borussia mönchengladbach':'Gladbach','bayer leverkusen':'Leverkusen','rb leipzig':'Leipzig','eintracht frankfurt':'Frankfurt','inter milan':'Inter','internazionale':'Inter','ac milan':'Milan','atlético madrid':'Atlético Madrid','real sociedad':'Real Sociedad','athletic club':'Athletic','olympique lyonnais':'Lyon','olympique de marseille':'Marsella','marseille':'Marsella','as monaco':'Mónaco','sporting cp':'Sporting','fc porto':'Porto','sl benfica':'Benfica','boca juniors':'Boca','river plate':'River'};
 function shortPair(hh,aa){
   const ah=_ALIAS[String(hh).toLowerCase()], aw=_ALIAS[String(aa).toLowerCase()];
   if(ah||aw){ const b=_shortPair0(hh,aa); return {hs:ah||b.hs, as:aw||b.as}; }
@@ -3903,88 +3904,39 @@ function upcomingSafeFixtures(t,now){
     m.h!=='TBD'&&m.a!=='TBD'&&_asDate(m.date)>now&&_asDate(m.date)<=end);
 }
 
-function todaySafeQuote(m,side,now){
-  const quote=m.auditOdds;
-  if(quote?.kickoff!==+_asDate(m.date) || !(quote.at<=+now && +now-quote.at<=6*3600000)) return null;
-  const price=quote.betplay?.[side];
-  return Number.isFinite(price)&&price>1?price:null;
-}
-
-function todaySafeLeague(t,now){
-  const fixtures=upcomingSafeFixtures(t,now);
-  if(!fixtures.length) return {status:safeTodayStatus[t]||'Sin próximos partidos cargados'};
-  if(getWF(t).playedCount<8) return {status:'Modelo en calibración'};
-  const aval=_ligaAval(t,true);
-  if(!aval.ok) return {status:'Sin aval histórico para victoria directa'};
-  const goals=_goalsModel(t), learn=trampaAprendizaje(t);
-  learn.ref=_trampaRef(t);
-  const picks=[];
-  for(const m of fixtures){
-    const p=predictMatch(t,m);
-    let trap=null;
-    try{ trap=trampaConfianza(t,m,p,learn); if(trap) trampaRegistrar(t,m,trap); }catch(e){}
-    for(const pick of _safeCands(t,m,p,goals,trap)){
-      if(pick.market!=='directo'||pick.prob<SEGURA_MIN) continue;
-      const price=todaySafeQuote(m,pick.favSide,now);
-      picks.push({...pick,price,expected:price===null?null:pick.prob*price-1});
-    }
-  }
-  const sorted=picks.sort((a,b)=>_asDate(a.m.date)-_asDate(b.m.date)||b.conf-a.conf);
-  return {status:'Ningún ganador cumple los filtros de victoria (mínimo 80%)',aval,pick:sorted[0],direct:sorted};
-}
-
-function bestTodayGain(rows){
-  let best=null;
-  for(const row of rows){
-    for(const pick of (row.direct||[]).filter(pick=>pick===row.pick&&_colDay(pick.m.date)===_colDay(new Date().toISOString()))){
-      if(pick.expected>0&&(!best||pick.expected>best.pick.expected)) best={row,pick};
-    }
-  }
-  return best;
+// Segura = «no pierde» ≥80% en una liga con aval (lo que de verdad ha acertado: BetPlay 18 de 21).
+function todaySafeLeague(t){
+  let r; try{ r=safestOfDay(t); }catch(e){ return {status:'Error al calcular'}; }
+  if(!r.ready) return {status:safeTodayStatus[t]||(!loadState(t).matches.length?'Sin datos: toca «Actualizar todas las ligas»':(r.reason||'Sin partidos próximos'))};
+  if(!r.aval||!r.aval.ok) return {status:'Esta liga aún no cumple su 80% ('+(r.aval?r.aval.hit+' de '+r.aval.n:'sin datos')+')'};
+  const by={}; (r.all||[]).forEach(c=>{ if(c.market==='no_pierde'&&c.conf>=SEGURA_MIN&&_asDate(c.m.date)>new Date()&&(!by[c.m.id]||c.conf>by[c.m.id].conf)) by[c.m.id]=c; });
+  const picks=Object.values(by);
+  return {status:picks.length?'':'Ninguna llega al 80% en los próximos 8 días',aval:r.aval,picks};
 }
 
 async function syncSafeToday(){
   if(safeTodayLoading) return;
-  safeTodayLoading=true;
-  safeTodayChecked=0;
+  safeTodayLoading=true; safeTodayChecked=0;
   try{
     renderSafe();
-    const now=new Date();
-    const first=_colDay(now.toISOString()).replace(/-/g,'');
-    const last=new Date(+now+SAFE_LOOKAHEAD_DAYS*86400000).toISOString().slice(0,10).replace(/-/g,'');
-    for(let i=0;i<SAFE_TODAY_LEAGUES.length;i+=4){
-      const batch=SAFE_TODAY_LEAGUES.slice(i,i+4);
-      const results=await Promise.allSettled(batch.map(async ([t,label,apiLeague])=>{
-        const cfg=TORNEOS[t], base='https://site.api.espn.com/apis/site/v2/sports/soccer/'+cfg.espn+'/scoreboard';
-        const feed=await fetchJSON(base+'?dates='+first+'-'+last+'&limit=100',8000).catch(()=>null);
-        if(!Array.isArray(feed?.events)){ safeTodayStatus[t]='Calendario no disponible'; return; }
-        safeTodayStatus[t]='Sin partidos pendientes en los próximos '+SAFE_LOOKAHEAD_DAYS+' días';
-        parseEvents(t,feed.events);
-        invalidateWF(t);
-        if(!upcomingSafeFixtures(t,new Date()).length) return;
-        if(getWF(t).playedCount<8){
-          try{ await yearLoad(t,cfg,base); invalidateWF(t); }catch(e){ console.warn('Historial:',t,e); }
-        }
-        if(!getApiKey()) return;
-        const {direct}=todaySafeLeague(t,new Date());
-        if(!direct?.length) return;
-        const idx=Object.create(null), oddsDays=new Set();
-        for(const {m} of direct){
-          idx[_norm(m.h)+'|'+_norm(m.a)]=m;
-          oddsDays.add(_asDate(m.date).toISOString().slice(0,10));
-        }
-        for(const d of oddsDays) await _applyDayOdds({...cfg,apiLeague,apiSeason:cfg.apiSeason||Number(cfg.inicio.slice(0,4))},d,idx,true);
-        saveState(t);
+    for(let i=0;i<SAFE_TODAY_LEAGUES.length;i+=3){
+      const batch=SAFE_TODAY_LEAGUES.slice(i,i+3);
+      const results=await Promise.allSettled(batch.map(async ([t])=>{
+        if(!TORNEOS[t]) return;
+        await syncTorneo(t);   // día por día (ESPN rechaza rangos de fechas)
+        saveState(t); invalidateWF(t);
+        try{ localStorage.setItem('fiq2_lastsync_'+t,String(Date.now())); }catch(e){}
+        safeTodayStatus[t]='';
+        try{ captureForecastAudit(t); }catch(e){}
       }));
-      results.forEach((result,index)=>{
-        if(result.status==='rejected') safeTodayStatus[batch[index][0]]='Error al actualizar la liga';
-      });
+      results.forEach((res,k)=>{ if(res.status==='rejected') safeTodayStatus[batch[k][0]]='No se pudo actualizar (sin conexión con ESPN)'; });
       safeTodayChecked+=batch.length;
       if(document.getElementById('page-safe')?.classList.contains('active')) renderSafe();
     }
+    showToast('✅ Ligas actualizadas');
   }catch(error){
     console.warn('Segura hoy:',error);
-    showToast('No se pudo actualizar Segura hoy. Intenta de nuevo.',false);
+    showToast('No se pudo actualizar. Intenta de nuevo.',false);
   }finally{
     safeTodayLoading=false;
     if(document.getElementById('page-safe')?.classList.contains('active')) renderSafe();
@@ -3993,40 +3945,100 @@ async function syncSafeToday(){
 
 function renderSafe(){
   const page=document.getElementById('page-safe'); if(!page) return;
-  const now=new Date();
-  const rows=SAFE_TODAY_LEAGUES.map(([t,label])=>({t,label,...todaySafeLeague(t,now)}));
-  rows.sort((a,b)=>(a.pick?+_asDate(a.pick.m.date):Infinity)-(b.pick?+_asDate(b.pick.m.date):Infinity));
-  const next=rows.find(row=>row.pick);
-  const urgent=bestTodayGain(rows);
-  let html='<div class="stitle">Segura hoy</div><div class="card">'+
-    '<button class="mbtn" onclick="syncSafeToday()"'+(safeTodayLoading?' disabled':'')+'>'+
-    (safeTodayLoading?'Actualizando ligas… '+safeTodayChecked+'/'+SAFE_TODAY_LEAGUES.length:'Actualizar todas las ligas')+'</button></div>';
-  for(const row of rows){
-    const highlighted=row===next;
-    const pick=row.pick;
-    html+='<section class="card"'+(highlighted?' style="border:2px solid var(--gold);background:var(--gold-soft)"':'')+'>';
-    html+='<div style="font-weight:700">'+row.label+'</div>';
-    if(!pick){
-      html+='<div style="font-size:13px;color:var(--muted);margin-top:5px">'+row.status+'</div></section>';
-      continue;
+  const rows=SAFE_TODAY_LEAGUES.filter(([t])=>TORNEOS[t]).map(([t,label])=>({t,label,...todaySafeLeague(t)}));
+  const all=[]; rows.forEach(r=>(r.picks||[]).forEach(p=>all.push({t:r.t,label:r.label,p})));
+  // De la que más paga a la que menos (sin cuota, al final)
+  all.sort((a,b)=>((b.p.cuota||0)-(a.p.cuota||0))||(_asDate(a.p.m.date)-_asDate(b.p.m.date)));
+  all.forEach(z=>{ try{ seguraRegistrar(z.t,z.p,'segura','vivo'); }catch(e){} });
+  let h='<div class="stitle">Seguras de todas las ligas · próximos 8 días</div>';
+  h+='<div class="card"><button class="mbtn" onclick="syncSafeToday()"'+(safeTodayLoading?' disabled':'')+'>'+
+    (safeTodayLoading?'Actualizando ligas… '+safeTodayChecked+'/'+SAFE_TODAY_LEAGUES.length:'Actualizar todas las ligas')+'</button>'+
+    '<div style="font-size:12.5px;color:var(--dim);margin-top:8px">«No pierde» con 80% o más, solo en ligas donde ese 80% se ha cumplido. Ordenadas de la que más paga a la que menos. La cuota es la justa del mercado: BetPlay suele pagar un poco menos.</div></div>';
+  if(!all.length){
+    h+='<div class="card"><div style="font-size:18px;font-weight:600">Hoy no hay Seguras</div><div style="font-size:13.5px;color:var(--muted);margin-top:4px">Ningún partido de las ligas con aval llega al 80%. Mejor no forzar.</div></div>';
+  } else {
+    h+='<div class="card" style="padding-top:4px;padding-bottom:4px">';
+    all.forEach(({t,label,p})=>{ const m=p.m, on=!!_anotGet(t)[m.id];
+      h+='<div class="anot-row'+(on?' anotada':'')+'" style="display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--border);font-size:13.5px">'+anotBox(t,m.id)+
+        '<span style="flex:1"><span style="color:var(--dim);font-size:12px">'+auditEscape(label)+' · '+_fmtDayCol(m.date)+' '+_fmtHrCol(m.date)+'</span><br>'+
+        '<b style="font-weight:600">'+auditEscape(p.label)+'</b> <span style="color:var(--muted)">· '+auditEscape(p.sp.hs)+' vs '+auditEscape(p.sp.as)+'</span>'+(p.implied!=null&&p.conf-p.implied>0.10?'<br><span style="color:var(--gold);font-size:12px">⚠ La casa le da solo '+Math.round(p.implied*100)+'%: paga más, pero es menos segura</span>':'')+'</span>'+
+        '<span style="text-align:right;font-size:13px"><b style="color:var(--green)">'+Math.round(p.conf*100)+'%</b><br><span style="color:var(--muted)">'+(p.cuota?'cuota ≈'+p.cuota.toFixed(2):'sin cuota')+'</span></span></div>'; });
+    h+='</div>';
+    // Combinada de 2 (máximo): sube la cuota, baja el acierto. Nunca 3 o más.
+    const dos=all.filter(z=>z.p.cuota).slice(0,2);
+    if(dos.length===2&&dos[0].p.m.id!==dos[1].p.m.id){
+      const q=dos[0].p.cuota*dos[1].p.cuota, pr=dos[0].p.conf*dos[1].p.conf;
+      h+='<div class="card"><div style="font-size:13px;color:var(--gold)">Para ganar más: combinada de 2</div>'+
+        '<div style="font-size:14.5px;margin-top:4px">'+auditEscape(dos[0].p.label)+' + '+auditEscape(dos[1].p.label)+'</div>'+
+        '<div style="font-size:13px;color:var(--muted);margin-top:4px">Cuota ≈'+q.toFixed(2)+' · acierta ≈'+Math.round(pr*100)+'% (las dos deben salir). Nunca combines 3 o más: el acierto cae rápido.</div></div>';
     }
-    const m=pick.m, team=pick.favSide==='H'?m.h:m.a;
-    const label='Gana '+team;
-    try{ seguraRegistrar(row.t,{...pick,label,cuota:pick.price},'segura','vivo'); }catch(e){}
-    if(highlighted) html+='<div style="color:var(--gold);font-weight:800;margin-top:6px">Próxima Segura</div>';
-    if(urgent?.row===row) html+='<div style="color:var(--gold);margin-top:6px">URGENTE · Mayor ganancia esperada del día</div>';
-    html+='<div style="font-size:13px;color:var(--muted);margin-top:5px">'+auditEscape(m.h)+' vs '+auditEscape(m.a)+' · ' +_fmtDayCol(m.date)+' · '+_fmtHrCol(m.date)+'</div>'+
-      '<div style="margin-top:7px"><strong>'+auditEscape(label)+'</strong> · '+Math.round(pick.conf*100)+'% estimado</div>';
-    if(pick.price!==null) html+='<div style="font-size:13px;margin-top:5px">BetPlay '+pick.price.toFixed(2)+' · EV '+(pick.expected*100).toFixed(1)+'%</div>';
-    html+='<div style="margin-top:7px">'+anotBox(row.t,m.id,'Ya la anoté')+'</div></section>';
   }
-  const leagueDetail=safestOfDay(ACTIVE);
-  const todayIds=new Set(upcomingSafeFixtures(ACTIVE,now).filter(m=>_colDay(m.date)===_colDay(now.toISOString())).map(m=>m.id));
-  const traps=(leagueDetail.trampas||[]).filter(z=>todayIds.has(z.m.id));
-  if(traps.length) html+='<details class="more"><summary>Favoritos engañosos de hoy</summary>'+traps.map(z=>renderTrampaCard(z.tr,z.m)).join('')+'</details>';
-  const history=renderSeguraHistorial(ACTIVE);
-  if(history) html+='<details class="more"><summary>Historial de pronósticos · '+auditEscape(TORNEOS[ACTIVE].nombre)+'</summary>'+history+'</details>';
-  page.innerHTML=html+'<div class="zline">Ninguna apuesta es 100% segura · juega solo lo que puedas perder</div>';
+  const sin=rows.filter(r=>!(r.picks&&r.picks.length));
+  if(sin.length) h+='<details class="more"><summary>Ligas sin Segura ('+sin.length+')</summary><div style="font-size:13px;color:var(--muted);line-height:1.7;margin-top:4px">'+
+    sin.map(r=>'<div><b style="color:var(--text);font-weight:600">'+auditEscape(r.label)+'</b> · '+auditEscape(r.status||'')+'</div>').join('')+'</div></details>';
+  // Detalle de la liga elegida arriba (como en la v5.62: la más firme, por qué, próximos, historial)
+  h+='<div class="stitle" style="margin-top:22px">Detalle · '+auditEscape(TORNEOS[ACTIVE]?TORNEOS[ACTIVE].nombre:'')+'</div>';
+  try{ h+=_renderSafeLiga(ACTIVE); }catch(e){ console.warn('detalle liga:',e); }
+  page.innerHTML=h+'<div class="zline">Ninguna apuesta es 100% segura · juega solo lo que puedas perder</div>';
+}
+function _renderSafeLiga(t){
+  const hist=renderSeguraHistorial(t);
+  const det=(tt,body,big)=>body?'<details class="more" style="margin-top:16px"><summary'+(big?' style="font-size:15px;color:var(--text)"':'')+'>'+tt+'</summary>'+body+'</details>':'';
+  const histH=det('Historial · '+(window._segSum||'ver'),hist,true);
+  const r=safestOfDay(t);
+  let h='';   // orden: La más firme → próximos → Anomalía → trampas → historial
+  const foot='';
+  if(!r.ready){ h+='<div class="card" style="color:var(--muted);font-size:14.5px">'+(r.reason||'Sin datos')+'</div>'; return h+histH+foot; }
+  let anHtml=''; const seenDay={};
+  (r.anomPicks||[]).forEach(z=>{ const cv=z.cv; if(cv.clase==='B'){ try{ seguraRegistrar(t,{m:z.m,label:'↺ '+cv.label,market:'contra',code:cv.c,prob:cv.p,cuota:cv.odd,favSide:z.tr.favSide},'vigilar','vivo'); }catch(e){} } });   // se guardan, no se muestran
+  const anA=(r.anomPicks||[]).filter(z=>z.cv.clase==='A');
+  if(anA.length){
+    anHtml='<div class="stitle">Contra el favorito · experimental</div><div style="font-size:12px;color:var(--dim);margin:-4px 2px 10px">Experimental: aún sin historial que la respalde. Apuesta poco.</div>';
+    anA.slice(0,4).forEach(z=>{ const cv=z.cv, m=z.m, sp=shortPair(m.h,m.a), f=z.tr.favShort, c=cv.casa;
+      anHtml+='<div class="card'+(_anotGet(t)[m.id]?' anotada':'')+'"><div style="font-size:13px;color:var(--muted);text-transform:none">'+_fmtDayCol(m.date)+' · '+_fmtHrCol(m.date)+'</div>';
+      anHtml+='<div style="font-size:17px;font-weight:600;margin-top:6px">'+m.h+' <span style="color:var(--dim);font-weight:400">vs</span> '+m.a+'</div>';
+      anHtml+=(cv.clase==='A'?'<div class="bet bet-yes"><span class="bw">APOSTAR ↺</span><span class="bd">'+cv.label+' · cuota '+cv.odd.toFixed(2)+'<br><span style="color:var(--muted)">valor +'+Math.round(cv.ev*100)+'% · acierta ≈'+Math.round(cv.p*100)+'%</span></span></div>'
+        :'<div class="bet" style="background:var(--gold-soft);color:var(--gold)"><span class="bw">ESPERAR</span><span class="bd" style="color:var(--text)">'+cv.label+' · cuota '+cv.odd.toFixed(2)+'<br><span style="color:var(--muted)">convenía a la casa, pero el valor es dudoso</span></span></div>');
+      anHtml+='<div style="margin-top:10px">'+anotBox(t,m.id,'Ya la anoté')+'</div>';
+      anHtml+='<div style="font-size:13px;color:var(--muted);margin-top:10px;line-height:1.5">A la casa le conviene que no gane '+f+': si gana, paga ≈ '+c.out[c.fav].pay.toFixed(2)+'× lo apostado; si empata, ≈ '+c.out.D.pay.toFixed(2)+'×.</div>';
+      anHtml+='<details class="more"><summary>Por qué</summary><div style="font-size:13px;color:var(--muted);line-height:1.6;margin-top:4px"><div>· '+f+' está muy apostado (≈'+Math.round(c.sobreFav*100)+'% más dinero del que pide su precio)</div><div>· El empate casi no concentra dinero: es el pozo pequeño</div><div>· Cuota del favorito '+Math.round(z.tr.crowd*100)+'% · real estimado ≈'+Math.round(z.tr.indep*100)+'%</div><div style="color:var(--dim);margin-top:4px">El dinero real por resultado no es público: es una estimación. Nada garantiza el resultado.</div></div></details></div>';
+      const dk=_shDay(m.date); if(cv.clase==='A'&&!seenDay[dk]){ seenDay[dk]=1; try{ seguraRegistrar(t,{m,label:'↺ '+cv.label,market:'contra',code:cv.c,prob:cv.p,cuota:cv.odd,favSide:z.tr.favSide},'trampa','vivo'); }catch(e){} }
+    });
+  }
+  const trHtml=(r.trampas&&r.trampas.length)?('<div class="stitle">Favoritos engañosos</div>'+r.trampas.filter(z=>!(r.anomPicks||[]).some(a=>a.m.id===z.m.id)).map(z=>renderTrampaCard(z.tr,z.m)).join('')):'';
+  const trLearn=renderTrampaAprendizaje(t);
+  if(!r.best){ h+='<div class="stitle">La más firme</div><div class="card"><div style="font-size:22px;font-weight:600">Hoy no hay segura</div><div style="font-size:13.5px;color:var(--muted);margin-top:4px">Ninguna jugada pasa los filtros. Mejor no forzar.</div></div>'; h+=det('Más detalle',anHtml+trHtml+trLearn); return h+histH+foot; }
+  const x=r.best; const conf=Math.round(x.conf*100);
+  if(x.tier==='muy'){ try{ seguraRegistrar(t,x,'segura','vivo'); }catch(e){} }
+  else { try{ seguraRegistrar(t,x,'firme','vivo'); }catch(e){} }
+  const firm=x.tier==='muy';
+  const tierTxt=x.tier==='muy'?'Segura (≥80%)':x.tier==='sinaval'?'Sin aval en esta liga':x.tier==='firme'?'Firme · no llega al 80%':'Poco firme';
+  h+='<div class="stitle">'+(firm?'Segura de hoy':'Hoy no hay Segura')+'</div>';
+  h+='<div class="card'+(firm&&_anotGet(t)[x.m.id]?' anotada':'')+'">';
+  h+='<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted)"><span style="text-transform:none">'+_fmtDayCol(x.m.date)+' · '+_fmtHrCol(x.m.date)+'</span>'+(firm?'<span style="color:var(--green)">Segura</span>':'')+'</div>';
+  h+='<div style="font-size:17px;font-weight:600;margin-top:8px">'+x.m.h+' <span style="color:var(--dim);font-weight:400">vs</span> '+x.m.a+'</div>';
+  if(firm){ h+='<div class="bet bet-yes"><span class="bw">APOSTAR</span><span class="bd">'+x.label+'<br><span style="color:var(--muted)">acierta ≈'+conf+'%'+(x.cuota?(' · cuota '+x.cuota.toFixed(2)):'')+'</span></span></div>'; h+=avalLine(r.aval); h+='<div style="margin-top:10px">'+anotBox(t,x.m.id,'Ya la anoté')+'</div>'; }
+  else { h+='<div class="bet bet-no"><span class="bw">NO APOSTAR</span><span class="bd">'+(x.tier==='sinaval'?'Esta liga aún no cumple su 80%':'Llega a '+conf+'%; la Segura pide 80%')+'</span></div>';
+    h+='<div style="font-size:13px;color:var(--dim);margin-top:10px">Lo más cercano, solo para mirar: '+x.label+(x.cuota?(' · cuota '+x.cuota.toFixed(2)):'')+'</div>'; if(x.tier==='sinaval') h+=avalLine(r.aval); }
+  if(x.isGold&&r.aval.ok) h+='<div style="font-size:13px;color:var(--gold);margin-top:10px">🥇 Además bien pagada: retorno esperado '+(x.ev>0?'+':'')+Math.round(x.ev*100)+'%</div>';
+  h+=_porQueHtml(t,x,r.aval);
+  h+='</div>';
+  if(r.gold && r.gold!==x && !x.isGold && r.aval.ok){ const g=r.gold;
+    h+='<div class="card"><div style="font-size:13px;color:var(--gold)">🥇 Oportunidad de oro</div><div style="font-size:15.5px;font-weight:600;margin-top:4px">'+g.label+' <span style="color:var(--dim);font-weight:400">· '+g.sp.hs+' vs '+g.sp.as+'</span></div><div style="font-size:13px;color:var(--muted);margin-top:2px">acierta ≈'+Math.round(g.conf*100)+'% · cuota '+(g.cuota?g.cuota.toFixed(2):'?')+' · retorno '+(g.ev>0?'+':'')+Math.round(g.ev*100)+'%</div></div>'; }
+  // 📅 Todos los partidos próximos: la mejor jugada de cada uno, por día. Verde = Segura (≥80%).
+  const bestBy={}; r.all.forEach(c=>{ if(!bestBy[c.m.id]||c.conf>bestBy[c.m.id].conf) bestBy[c.m.id]=c; });
+  const lst=Object.values(bestBy).sort((a,b)=>(a.m.date||'').localeCompare(b.m.date||'')||b.conf-a.conf);
+  if(lst.length){
+    h+='<div class="stitle">Partidos próximos ('+lst.length+')</div><div class="card" style="padding-top:4px;padding-bottom:4px">';
+    let dia='';
+    lst.forEach(o=>{ const dk=_shDay(o.m.date), cf=Math.round(o.conf*100), seg=o.conf>=SEGURA_MIN&&r.aval.ok, on=!!_anotGet(t)[o.m.id];
+      if(dk!==dia){ dia=dk; h+='<div style="font-size:12.5px;color:var(--dim);text-transform:none;margin:10px 0 2px">'+_fmtDayCol(o.m.date)+'</div>'; }
+      h+='<div class="anot-row'+(on?' anotada':'')+'" style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border);font-size:13.5px">'+anotBox(t,o.m.id)
+        +'<span style="flex:1"><b style="font-weight:600">'+o.sp.hs+' vs '+o.sp.as+'</b> <span style="color:var(--dim)">· '+_fmtHrCol(o.m.date)+'</span><br><span style="color:var(--muted)">'+o.label+(o.cuota?(' @'+o.cuota.toFixed(2)):'')+'</span></span>'
+        +'<span style="font-size:13px;font-weight:600;color:'+(seg?'var(--green)':'var(--dim)')+'">'+cf+'%'+(seg?' ✓':'')+'</span></div>'; });
+    h+='<div style="font-size:12px;color:var(--dim);padding:8px 0 4px">'+(r.aval.ok?'Verde = Segura (≥'+Math.round(SEGURA_MIN*100)+'%). Las demás son solo para que veas el partido: no llegan al nivel Segura.':'En esta liga ninguna se marca como Segura porque el 80% no se ha cumplido (ver arriba). Son solo para que veas el partido.')+'</div></div>';
+  }
+  return h+det('Más detalle (contra el favorito y trampas)',anHtml+trHtml+trLearn)+histH+foot;
 }
 // ==================== 🚨 OPORTUNIDAD DE ORO ====================
 // Alerta SOLO si: (a) Anomalía consolidada (≥20 evaluados y le gana a la casa en Brier),
@@ -4290,7 +4302,7 @@ async function boot(){
   }
 }
 // ==================== AUTO-ACTUALIZACIÓN (iPhone: sin reinstalar) ====================
-const APP_VERSION="v5.64 · Segura hoy";
+const APP_VERSION="v5.65 · 11 dic 2026";
 document.getElementById("verStamp").textContent = APP_VERSION.split(" ")[0];
 document.getElementById("welcomeVersion").textContent = APP_VERSION;
 // Al tocar el sello: solo informa la versión (sin globo, sin recargas en bucle)
